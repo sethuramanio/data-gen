@@ -1,0 +1,12 @@
+spatial_vid/
+spatial_vid_extracted/
+spatial_vid_processed/
+models/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+test_output/
+*.tmp.mp4
+*.egg-info/
+.eggs/
