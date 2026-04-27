@@ -1,9 +1,11 @@
 import sys
-sys.path.insert(0, "/shared/rsaas/st34/plan_lab/models/NormalCrafter")
+sys.path.insert(0, "/data/plan_lab/data-gen/models/NormalCrafter")
 
 import argparse
 import gc
+import os
 import time
+import multiprocessing as mp
 from pathlib import Path
 
 import cv2
@@ -19,8 +21,8 @@ from normalcrafter.utils import vis_sequence_normal
 
 UNET_PATH = "Yanrui95/NormalCrafter"
 PRETRAIN_PATH = "stabilityai/stable-video-diffusion-img2vid-xt"
-INPUT_ROOT = Path("/shared/rsaas/st34/plan_lab/spatial_vid_extracted")
-OUTPUT_ROOT = Path("/shared/rsaas/st34/plan_lab/spatial_vid_processed/normals")
+INPUT_ROOT = Path("/data/plan_lab/data-gen/spatial_vid_extracted/SpatialVID/videos")
+OUTPUT_ROOT = Path("/data/plan_lab/data-gen/spatial_vid_processed/normals")
 
 
 def set_seed(seed: int):
@@ -116,6 +118,7 @@ def process_video(
     seed: int,
     profile: bool = False,
     save_rgb: bool = False,
+    save_npy: bool = False,
 ) -> bool:
     t0 = time.perf_counter()
     frames, fps = read_frames_480p(video_path, process_length, target_fps)
@@ -183,6 +186,9 @@ def process_video(
 
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
 
+    if save_npy:
+        np.save(str(Path(output_path).with_suffix(".npy")), result)
+
     t1 = time.perf_counter()
     save_normal_video(result, output_path, int(fps))
     t_save_normals = time.perf_counter() - t1
@@ -215,52 +221,90 @@ def process_video(
     return True
 
 
-def run_groups(pipe, start_group: int, end_group: int, **kwargs):
-    total_groups = end_group - start_group + 1
+def worker_fn(gpu_id: int, task_queue: mp.Queue, done_counter, lock, kwargs: dict):
+    os.environ["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
+    pipe = load_pipeline()
+    while True:
+        item = task_queue.get()
+        if item is None:
+            break
+        video_path, output_path = item
+        tmp_path = str(Path(output_path).parent / (Path(output_path).stem + ".tmp.mp4"))
+        tmp_npy_path = str(Path(output_path).parent / (Path(output_path).stem + ".tmp.npy"))
+        npy_path = str(Path(output_path).with_suffix(".npy"))
+        try:
+            success = process_video(pipe, video_path, tmp_path, **kwargs)
+            if success and Path(tmp_path).exists():
+                Path(tmp_path).rename(output_path)
+            if success and Path(tmp_npy_path).exists():
+                Path(tmp_npy_path).rename(npy_path)
+        except Exception as e:
+            import traceback
+            msg = f"FAILED {Path(video_path).name} (gpu {gpu_id}): {e}\n{traceback.format_exc()}"
+            print(msg, flush=True, file=sys.stderr)
+            if Path(tmp_path).exists():
+                Path(tmp_path).unlink()
+            if Path(tmp_npy_path).exists():
+                Path(tmp_npy_path).unlink()
+        with lock:
+            done_counter.value += 1
 
-    for group_idx, group_id in enumerate(range(start_group, end_group + 1)):
+
+def run_groups(start_group: int, end_group: int, videos_per_gpu: int = 1, **kwargs):
+    tasks = []
+    for group_id in range(start_group, end_group + 1):
         group_name = f"group_{group_id:04d}"
         input_dir = INPUT_ROOT / group_name
         output_dir = OUTPUT_ROOT / group_name
         output_dir.mkdir(parents=True, exist_ok=True)
-
         for tmp in output_dir.glob("*.tmp.mp4"):
             tmp.unlink()
+        for tmp in output_dir.glob("*.tmp.npy"):
+            tmp.unlink()
+        for video_path in sorted(input_dir.glob("*.mp4")):
+            output_path = output_dir / video_path.name
+            if not output_path.exists():
+                tasks.append((str(video_path), str(output_path)))
 
-        video_paths = sorted(input_dir.glob("*.mp4"))
-        total = len(video_paths)
-        n_done = sum(1 for v in video_paths if (output_dir / v.name).exists())
-        n_failed = 0
-        n_processed = 0
+    if not tasks:
+        print("Nothing to process.")
+        return
 
-        desc = f"[{group_idx + 1}/{total_groups}] {group_name}"
-        with tqdm(total=total, initial=n_done, desc=desc, unit="vid", dynamic_ncols=True) as pbar:
-            for video_path in video_paths:
-                output_path = output_dir / video_path.name
-                if output_path.exists():
-                    continue
+    num_gpus = torch.cuda.device_count()
+    if num_gpus == 0:
+        raise RuntimeError("No CUDA GPUs found.")
+    num_workers = num_gpus * videos_per_gpu
+    print(f"{num_gpus} GPU(s) × {videos_per_gpu} worker(s)/GPU = {num_workers} workers, {len(tasks)} videos pending")
 
-                tmp_path = output_dir / (video_path.stem + ".tmp.mp4")
-                pbar.set_postfix_str(video_path.stem[:20], refresh=False)
+    ctx = mp.get_context("spawn")
 
-                try:
-                    success = process_video(pipe, str(video_path), str(tmp_path), **kwargs)
-                    if success and tmp_path.exists():
-                        tmp_path.rename(output_path)
-                        n_processed += 1
-                    elif tmp_path.exists():
-                        tmp_path.unlink()
-                except Exception as e:
-                    tqdm.write(f"FAILED {video_path.name}: {e}")
-                    if tmp_path.exists():
-                        tmp_path.unlink()
-                    n_failed += 1
+    task_queue = ctx.Queue()
+    for t in tasks:
+        task_queue.put(t)
+    for _ in range(num_workers):
+        task_queue.put(None)  # one sentinel per worker
 
-                pbar.update(1)
+    done_counter = ctx.Value("i", 0)
+    lock = ctx.Lock()
+    procs = []
+    for i in range(num_workers):
+        gpu_id = i % num_gpus
+        p = ctx.Process(target=worker_fn, args=(gpu_id, task_queue, done_counter, lock, kwargs))
+        p.start()
+        procs.append(p)
 
-        tqdm.write(
-            f"{group_name} done — processed: {n_processed}, skipped: {n_done}, failed: {n_failed}"
-        )
+    with tqdm(total=len(tasks), desc="normals", unit="vid", dynamic_ncols=True) as pbar:
+        prev = 0
+        while any(p.is_alive() for p in procs):
+            cur = done_counter.value
+            if cur > prev:
+                pbar.update(cur - prev)
+                prev = cur
+            time.sleep(0.5)
+        pbar.update(done_counter.value - prev)
+
+    for p in procs:
+        p.join()
 
 
 def main():
@@ -276,6 +320,9 @@ def main():
     parser.add_argument("--target_fps", type=int, default=15)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--save_npy", action="store_true")
+    parser.add_argument("--videos_per_gpu", type=int, default=1,
+                        help="number of concurrent worker processes per GPU")
     args = parser.parse_args()
 
     kwargs = dict(
@@ -286,11 +333,11 @@ def main():
         target_fps=args.target_fps,
         seed=args.seed,
         profile=args.profile,
+        save_npy=args.save_npy,
     )
 
-    pipe = load_pipeline()
-
     if args.video_path is not None:
+        pipe = load_pipeline()
         stem = Path(args.video_path).stem
         output_path = args.output_path or f"./test_output/{stem}_normals.mp4"
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
@@ -298,7 +345,7 @@ def main():
         if not args.profile:
             print(f"Saved: {output_path}" if success else "Failed: not enough frames")
     else:
-        run_groups(pipe, args.start_group, args.end_group, **kwargs)
+        run_groups(args.start_group, args.end_group, videos_per_gpu=args.videos_per_gpu, **kwargs)
 
 
 if __name__ == "__main__":

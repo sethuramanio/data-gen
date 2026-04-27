@@ -17,8 +17,11 @@ plan_lab/
 │   ├── unzip.py                # extract downloaded .tar.gz archives
 │   ├── verify.py               # check extraction completeness
 │   ├── normals/
+│   │   ├── environment.yaml    # conda environment for normals pipeline
 │   │   ├── setup.sh            # install NormalCrafter dependencies
-│   │   └── run_normals.py      # run surface normals pipeline
+│   │   ├── run_normals.py      # run surface normals pipeline
+│   │   ├── upload.py           # upload processed normals to HuggingFace
+│   │   └── delete_npy.py       # remove intermediate .npy files
 │   ├── depth/
 │   │   ├── install.sh          # install Video Depth Anything dependencies
 │   │   └── run_depth.py        # run Video Depth Anything pipeline
@@ -56,25 +59,56 @@ Each group produces a `group_XXXX/` directory of `.mp4` files under `spatial_vid
 
 ## Surface normals — NormalCrafter
 
-**Setup** (conda env `REN` recommended):
+**Environment setup** (conda env `normals`):
+
+Option A — restore from the provided environment file (recommended):
 
 ```bash
+conda env create -f scripts/normals/environment.yaml
+conda activate normals
+```
+
+Option B — install dependencies into an existing env manually:
+
+```bash
+conda create -n normals python=3.12 -y
+conda activate normals
 bash scripts/normals/setup.sh
+```
+
+**Clone the NormalCrafter model** (done automatically by `setup.sh`, or manually):
+
+```bash
+git clone https://github.com/Binyr/NormalCrafter.git models/NormalCrafter
 ```
 
 **Test single video:**
 
 ```bash
-python scripts/normals/run_normals.py --video_path <path>.mp4 --profile
+conda run -n normals python scripts/normals/run_normals.py --video_path <path>.mp4 --profile
 ```
 
 **Batch:**
 
 ```bash
-python scripts/normals/run_normals.py --start_group 1 --end_group 10
+conda run -n normals python scripts/normals/run_normals.py --start_group 1 --end_group 10
 ```
 
-Key args: `--window_size 14`, `--target_fps 15`
+Key args: `--window_size 14`, `--target_fps 15`, `--videos_per_gpu 1`
+
+**Upload processed normals to HuggingFace:**
+
+```bash
+conda run -n normals python scripts/normals/upload.py
+```
+
+Uploads all `group_*` directories under `spatial_vid_processed/normals/` to the configured HuggingFace dataset repo.
+
+**Clean up intermediate `.npy` files:**
+
+```bash
+conda run -n normals python scripts/normals/delete_npy.py
+```
 
 ---
 
