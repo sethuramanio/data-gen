@@ -5,7 +5,7 @@ warnings.filterwarnings("ignore", category=FutureWarning, message=".*pynvml.*")
 warnings.filterwarnings("ignore", category=FutureWarning, message=".*resume_download.*")
 warnings.filterwarnings("ignore", message=".*kernel version.*")
 
-sys.path.insert(0, "/shared/rsaas/st34/plan_lab/models/DVD")
+sys.path.insert(0, "/data/plan_lab/data-gen/models/DVD") ## TODO: change to dynamic path
 
 import contextlib
 import logging
@@ -27,6 +27,7 @@ import argparse
 import gc
 import time
 from pathlib import Path
+import torch.multiprocessing as mp
 
 import cv2
 import numpy as np
@@ -38,11 +39,9 @@ from omegaconf import OmegaConf
 from safetensors.torch import load_file
 from tqdm import tqdm
 
-from examples.wanvideo.model_training.WanTrainingModule import WanTrainingModule
-
-CKPT_DIR = Path("/shared/rsaas/st34/plan_lab/models/DVD/ckpt")
-INPUT_ROOT = Path("/shared/rsaas/st34/plan_lab/spatial_vid_extracted")
-OUTPUT_ROOT = Path("/shared/rsaas/st34/plan_lab/spatial_vid_processed/depth_temp")
+CKPT_DIR = Path("/data/plan_lab/data-gen/models/DVD/ckpt")
+INPUT_ROOT = Path("/data/plan_lab/data-gen/spatial_vid_extracted/SpatialVID/videos") ## TODO: change to dynamic path
+OUTPUT_ROOT = Path("/data/plan_lab/data-gen/spatial_vid_processed/depth_temp")
 
 
 MERGED_DIT_PATH = CKPT_DIR / "model_merged_dit.safetensors"
@@ -65,6 +64,7 @@ def _save_merged_weights(dit_model, path):
 
 def load_model(quiet=False, profile=False):
     from safetensors.torch import save_file as _save_file  # noqa (imported for save path)
+    from examples.wanvideo.model_training.WanTrainingModule import WanTrainingModule
     yaml_args = OmegaConf.load(str(CKPT_DIR / "model_config.yaml"))
     use_merged = MERGED_DIT_PATH.exists()
     ctx = _silence_stdout() if quiet else contextlib.nullcontext()
@@ -368,13 +368,75 @@ def run_groups(model, start_group: int, end_group: int, **kwargs):
         )
 
 
+def _worker(rank, gpu_id, jobs, kwargs):
+    os.environ["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
+    os.environ["LOCAL_RANK"] = "0"
+    os.environ["RANK"] = "0"
+    os.environ["WORLD_SIZE"] = "1"
+    os.environ["MASTER_ADDR"] = "localhost"
+    os.environ["MASTER_PORT"] = str(29500 + rank)
+    model = load_model(quiet=True)
+    worker_kwargs = {**kwargs, "profile": False}
+
+    for video_path, output_path, tmp_path in tqdm(jobs, desc=f"GPU{gpu_id}[w{rank}]", position=rank, leave=True):
+        if Path(output_path).exists():
+            continue
+        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        try:
+            success = process_video(model, video_path, tmp_path, **worker_kwargs)
+            if success and Path(tmp_path).exists():
+                Path(tmp_path).rename(Path(output_path))
+        except Exception as e:
+            tqdm.write(f"[GPU{gpu_id}] FAILED {Path(video_path).name}: {e}")
+            if Path(tmp_path).exists():
+                Path(tmp_path).unlink()
+
+    gc.collect()
+    torch.cuda.empty_cache()
+
+
+def run_groups_multi(start_group, end_group, num_gpus, videos_per_gpu, **kwargs):
+    all_jobs = []
+    for group_id in range(start_group, end_group + 1):
+        group_name = f"group_{group_id:04d}"
+        input_dir = INPUT_ROOT / group_name
+        output_dir = OUTPUT_ROOT / group_name
+        output_dir.mkdir(parents=True, exist_ok=True)
+        for tmp in output_dir.glob("*.tmp.mp4"):
+            tmp.unlink()
+        for video_path in sorted(input_dir.glob("*.mp4")):
+            output_path = output_dir / video_path.name
+            if output_path.exists():
+                continue
+            tmp_path = output_dir / (video_path.stem + ".tmp.mp4")
+            all_jobs.append((str(video_path), str(output_path), str(tmp_path)))
+
+    if not all_jobs:
+        print("Nothing to process.")
+        return
+
+    num_workers = num_gpus * videos_per_gpu
+    chunks = [all_jobs[i::num_workers] for i in range(num_workers)]
+    print(f"Spawning {num_workers} worker(s) — {num_gpus} GPU(s) × {videos_per_gpu}/GPU, {len(all_jobs)} videos total")
+
+    ctx = mp.get_context("spawn")
+    procs = []
+    for rank, chunk in enumerate(chunks):
+        gpu_id = rank % num_gpus
+        p = ctx.Process(target=_worker, args=(rank, gpu_id, chunk, kwargs))
+        p.start()
+        procs.append(p)
+    for p in procs:
+        p.join()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--video_path", type=str, default=None)
     parser.add_argument("--output_path", type=str, default=None)
     parser.add_argument("--start_group", type=int, default=1)
     parser.add_argument("--end_group", type=int, default=10)
-    parser.add_argument("--max_res", type=int, default=854)
+    parser.add_argument("--max_res", type=int, default=640)
     parser.add_argument("--process_length", type=int, default=-1)
     parser.add_argument("--target_fps", type=int, default=15)
     parser.add_argument("--window_size", type=int, default=81)
@@ -382,6 +444,8 @@ def main():
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--quiet", action="store_true", help="suppress model loading output")
     parser.add_argument("--compile", action="store_true", help="torch.compile the DiT (slow first run, faster batch)")
+    parser.add_argument("--num_gpus", type=int, default=torch.cuda.device_count(), help="number of GPUs to use")
+    parser.add_argument("--videos_per_gpu", type=int, default=1, help="parallel video workers per GPU (increase only if VRAM allows)")
     args = parser.parse_args()
 
     kwargs = dict(
@@ -393,13 +457,16 @@ def main():
         profile=args.profile,
     )
 
-    model = load_model(quiet=args.quiet, profile=args.profile)
+    use_multi = args.video_path is None and (args.num_gpus > 1 or args.videos_per_gpu > 1)
 
-    if args.compile:
-        print("Compiling DiT with torch.compile (first inference will be slow)...")
-        import torch._dynamo
-        torch._dynamo.config.suppress_errors = True
-        model.pipe.dit = torch.compile(model.pipe.dit, dynamic=True)
+    if args.video_path is not None or not use_multi:
+        model = load_model(quiet=args.quiet, profile=args.profile)
+        if args.compile:
+            print("Compiling DiT with torch.compile (first inference will be slow)...")
+            import importlib
+            dynamo = importlib.import_module("torch._dynamo")
+            dynamo.config.suppress_errors = True
+            model.pipe.dit = torch.compile(model.pipe.dit, dynamic=True)
 
     if args.video_path is not None:
         stem = Path(args.video_path).stem
@@ -408,6 +475,8 @@ def main():
         success = process_video(model, args.video_path, output_path, **kwargs)
         if not args.profile:
             print(f"Saved: {output_path}" if success else "Failed: no frames")
+    elif use_multi:
+        run_groups_multi(args.start_group, args.end_group, args.num_gpus, args.videos_per_gpu, **kwargs)
     else:
         run_groups(model, args.start_group, args.end_group, **kwargs)
 

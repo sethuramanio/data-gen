@@ -122,13 +122,45 @@ Downloads the DVD checkpoint and the Wan2.1-T2V-1.3B base model on first run.
 python scripts/depth_temp/run_depth_temp.py --video_path <path>.mp4 --profile
 ```
 
-**Batch:**
+**Batch (single GPU):**
 
 ```bash
 python scripts/depth_temp/run_depth_temp.py --start_group 1 --end_group 10
 ```
 
-Key args: `--window_size 81`, `--overlap 21`, `--max_res 1280`, `--target_fps 15`
+**Batch (multi-GPU — auto-detects all available GPUs):**
+
+```bash
+python scripts/depth_temp/run_depth_temp.py --start_group 1 --end_group 10 --num_gpus 4
+```
+
+**Batch (multi-GPU + multiple workers per GPU, only if VRAM allows):**
+
+```bash
+python scripts/depth_temp/run_depth_temp.py --start_group 1 --end_group 10 --num_gpus 4 --videos_per_gpu 4
+```
+
+Key args:
+
+| Arg | Default | Description |
+|---|---|---|
+| `--window_size` | 81 | frames per sliding window |
+| `--overlap` | 21 | overlap between windows |
+| `--max_res` | 640 | max resolution (long edge) — reduce to save VRAM |
+| `--target_fps` | 15 | target FPS for processing |
+| `--num_gpus` | auto | number of GPUs to use (defaults to all available) |
+| `--videos_per_gpu` | 1 | parallel workers per GPU — increase only if VRAM permits |
+| `--profile` | off | print per-video timing breakdown |
+| `--quiet` | off | suppress model loading output |
+
+**Environment setup:**
+
+```bash
+conda env create -f scripts/depth_temp/environment.yml
+conda activate depth_temp
+```
+
+> On 4× A100 80GB with `--num_gpus 4 --videos_per_gpu 4`, each GPU uses ~25GB VRAM at 100% utilization.
 
 ---
 

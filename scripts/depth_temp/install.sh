@@ -1,9 +1,10 @@
 #!/bin/bash
 set -e
 
-REPO_DIR="/shared/rsaas/st34/plan_lab/models/DVD"
+REPO_DIR="/data/plan_lab/data-gen/models/DVD"
 CKPT_DIR="$REPO_DIR/ckpt"
 
+mkdir -p "$(dirname "$REPO_DIR")"
 if [ ! -d "$REPO_DIR" ]; then
     git clone https://github.com/EnVision-Research/DVD.git "$REPO_DIR"
 fi
