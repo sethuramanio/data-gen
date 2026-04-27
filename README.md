@@ -106,7 +106,14 @@ Key args: `--encoder vitl`, `--input_size 518`, `--max_res 1280`, `--target_fps 
 
 ## Depth — DVD (WanVideo-based diffusion)
 
-**Setup** (separate conda env recommended, requires CUDA ≥ 12.8 for torch 2.8.0):
+**Setup** (requires CUDA ≥ 12.8 for torch 2.8.0):
+
+```bash
+conda env create -f scripts/depth_temp/environment.yml
+conda activate depth_temp
+```
+
+Or manually:
 
 ```bash
 conda create -n depth_temp python=3.12 -y
