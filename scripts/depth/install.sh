@@ -14,7 +14,8 @@ pip install \
     matplotlib \
     huggingface_hub
 
-REPO_DIR="/shared/rsaas/st34/plan_lab/models/VideoDepthAnything"
+ROOT="${DATAGEN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+REPO_DIR="$ROOT/models/VideoDepthAnything"
 CHECKPOINT_DIR="$REPO_DIR/checkpoints"
 
 if [ ! -d "$REPO_DIR" ]; then
@@ -23,10 +24,11 @@ fi
 
 mkdir -p "$CHECKPOINT_DIR"
 
-python3 - <<'EOF'
+CHECKPOINT_DIR="$CHECKPOINT_DIR" python3 - <<'EOF'
+import os
 from huggingface_hub import hf_hub_download
 
-checkpoint_dir = "/shared/rsaas/st34/plan_lab/models/VideoDepthAnything/checkpoints"
+checkpoint_dir = os.environ["CHECKPOINT_DIR"]
 path = hf_hub_download(
     repo_id="depth-anything/Video-Depth-Anything-Large",
     filename="video_depth_anything_vitl.pth",

@@ -1,10 +1,13 @@
+import os
 import sys
-sys.path.insert(0, "/shared/rsaas/st34/plan_lab/models/VideoDepthAnything")
+from pathlib import Path
+
+ROOT = Path(os.environ.get("DATAGEN_ROOT", Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(ROOT / "models" / "VideoDepthAnything"))
 
 import argparse
 import gc
 import time
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -14,9 +17,9 @@ from tqdm import tqdm
 
 from video_depth_anything.video_depth import VideoDepthAnything
 
-CHECKPOINT_DIR = Path("/shared/rsaas/st34/plan_lab/models/VideoDepthAnything/checkpoints")
-INPUT_ROOT = Path("/shared/rsaas/st34/plan_lab/spatial_vid_extracted")
-OUTPUT_ROOT = Path("/shared/rsaas/st34/plan_lab/spatial_vid_processed/depth")
+CHECKPOINT_DIR = ROOT / "models" / "VideoDepthAnything" / "checkpoints"
+INPUT_ROOT = ROOT / "spatial_vid_extracted"
+OUTPUT_ROOT = ROOT / "spatial_vid_processed" / "depth"
 
 MODEL_CONFIGS = {
     "vits": {"encoder": "vits", "features": 64,  "out_channels": [48, 96, 192, 384]},

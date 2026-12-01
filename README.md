@@ -1,5 +1,17 @@
 # SpatialVID Annotation Pipeline
 
+> **This file documents the annotation pipeline only** (surface normals, depth, flow). It is
+> a *different project* from the video-sycophancy / GVS research that shares this directory
+> and uses the same raw video download.
+>
+> For the sycophancy work and how to rebuild it, see **[REPRODUCTION.md](REPRODUCTION.md)**,
+> then **[GVS_REPORT.md](GVS_REPORT.md)** (current) and
+> **[VIDEO_SYCOPHANCY_REPORT.md](VIDEO_SYCOPHANCY_REPORT.md)** (superseded framing, but the
+> only record of the mechanistic analysis).
+>
+> Note that this pipeline's production output directory `spatial_vid_processed/` is empty —
+> it never ran beyond the test renders in `test_output/`.
+
 A pipeline for generating dense video annotations from the [SpatialVID](https://huggingface.co/datasets/SpatialVID/SpatialVID) dataset. Each RGB video is processed to produce:
 
 - **Surface normals** — [NormalCrafter](https://github.com/Binyr/NormalCrafter)

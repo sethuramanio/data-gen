@@ -1,7 +1,8 @@
 #!/bin/bash
 set -e
 
-REPO_DIR="/shared/rsaas/st34/plan_lab/models/DVD"
+ROOT="${DATAGEN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+REPO_DIR="$ROOT/models/DVD"
 CKPT_DIR="$REPO_DIR/ckpt"
 
 if [ ! -d "$REPO_DIR" ]; then

@@ -1,7 +1,8 @@
 #!/bin/bash
 set -e
 
-REPO_DIR="/shared/rsaas/st34/plan_lab/models/VideoDepthAnything"
+ROOT="${DATAGEN_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+REPO_DIR="$ROOT/models/VideoDepthAnything"
 CHECKPOINT_DIR="$REPO_DIR/checkpoints"
 
 if [ ! -d "$REPO_DIR" ]; then
@@ -12,11 +13,11 @@ mkdir -p "$CHECKPOINT_DIR"
 
 pip install einops easydict
 
-python3 - <<'EOF'
+CHECKPOINT_DIR="$CHECKPOINT_DIR" python3 - <<'EOF'
 from huggingface_hub import hf_hub_download
 import shutil, os
 
-checkpoint_dir = "/shared/rsaas/st34/plan_lab/models/VideoDepthAnything/checkpoints"
+checkpoint_dir = os.environ["CHECKPOINT_DIR"]
 os.makedirs(checkpoint_dir, exist_ok=True)
 
 path = hf_hub_download(

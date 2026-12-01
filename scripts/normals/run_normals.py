@@ -1,10 +1,13 @@
+import os
 import sys
-sys.path.insert(0, "/shared/rsaas/st34/plan_lab/models/NormalCrafter")
+from pathlib import Path
+
+ROOT = Path(os.environ.get("DATAGEN_ROOT", Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(ROOT / "models" / "NormalCrafter"))
 
 import argparse
 import gc
 import time
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -19,8 +22,8 @@ from normalcrafter.utils import vis_sequence_normal
 
 UNET_PATH = "Yanrui95/NormalCrafter"
 PRETRAIN_PATH = "stabilityai/stable-video-diffusion-img2vid-xt"
-INPUT_ROOT = Path("/shared/rsaas/st34/plan_lab/spatial_vid_extracted")
-OUTPUT_ROOT = Path("/shared/rsaas/st34/plan_lab/spatial_vid_processed/normals")
+INPUT_ROOT = ROOT / "spatial_vid_extracted"
+OUTPUT_ROOT = ROOT / "spatial_vid_processed" / "normals"
 
 
 def set_seed(seed: int):
@@ -215,7 +218,8 @@ def process_video(
     return True
 
 
-def run_groups(pipe, start_group: int, end_group: int, **kwargs):
+def run_groups(pipe, start_group: int, end_group: int, shard_id: int = 0,
+               num_shards: int = 1, **kwargs):
     total_groups = end_group - start_group + 1
 
     for group_idx, group_id in enumerate(range(start_group, end_group + 1)):
@@ -224,23 +228,25 @@ def run_groups(pipe, start_group: int, end_group: int, **kwargs):
         output_dir = OUTPUT_ROOT / group_name
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        for tmp in output_dir.glob("*.tmp.mp4"):
+        # Only clear this shard's own stale tmp files — a bare *.tmp.mp4 glob
+        # would delete work in flight in sibling shards on other GPUs.
+        for tmp in output_dir.glob(f"*.s{shard_id}.tmp.mp4"):
             tmp.unlink()
 
-        video_paths = sorted(input_dir.glob("*.mp4"))
+        video_paths = sorted(input_dir.glob("*.mp4"))[shard_id::num_shards]
         total = len(video_paths)
         n_done = sum(1 for v in video_paths if (output_dir / v.name).exists())
         n_failed = 0
         n_processed = 0
 
-        desc = f"[{group_idx + 1}/{total_groups}] {group_name}"
+        desc = f"[{group_idx + 1}/{total_groups}] {group_name} shard {shard_id}/{num_shards}"
         with tqdm(total=total, initial=n_done, desc=desc, unit="vid", dynamic_ncols=True) as pbar:
             for video_path in video_paths:
                 output_path = output_dir / video_path.name
                 if output_path.exists():
                     continue
 
-                tmp_path = output_dir / (video_path.stem + ".tmp.mp4")
+                tmp_path = output_dir / f"{video_path.stem}.s{shard_id}.tmp.mp4"
                 pbar.set_postfix_str(video_path.stem[:20], refresh=False)
 
                 try:
@@ -276,6 +282,8 @@ def main():
     parser.add_argument("--target_fps", type=int, default=15)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--shard_id", type=int, default=0)
+    parser.add_argument("--num_shards", type=int, default=1)
     args = parser.parse_args()
 
     kwargs = dict(
@@ -298,7 +306,8 @@ def main():
         if not args.profile:
             print(f"Saved: {output_path}" if success else "Failed: not enough frames")
     else:
-        run_groups(pipe, args.start_group, args.end_group, **kwargs)
+        run_groups(pipe, args.start_group, args.end_group,
+                   shard_id=args.shard_id, num_shards=args.num_shards, **kwargs)
 
 
 if __name__ == "__main__":

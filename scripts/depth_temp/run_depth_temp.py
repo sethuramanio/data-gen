@@ -1,15 +1,17 @@
+import os
 import sys
 import warnings
+from pathlib import Path
 
 warnings.filterwarnings("ignore", category=FutureWarning, message=".*pynvml.*")
 warnings.filterwarnings("ignore", category=FutureWarning, message=".*resume_download.*")
 warnings.filterwarnings("ignore", message=".*kernel version.*")
 
-sys.path.insert(0, "/shared/rsaas/st34/plan_lab/models/DVD")
+ROOT = Path(os.environ.get("DATAGEN_ROOT", Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(ROOT / "models" / "DVD"))
 
 import contextlib
 import logging
-import os
 
 logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
 logging.getLogger("huggingface_hub.file_download").setLevel(logging.ERROR)
@@ -26,7 +28,6 @@ def _silence_stdout():
 import argparse
 import gc
 import time
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -40,9 +41,9 @@ from tqdm import tqdm
 
 from examples.wanvideo.model_training.WanTrainingModule import WanTrainingModule
 
-CKPT_DIR = Path("/shared/rsaas/st34/plan_lab/models/DVD/ckpt")
-INPUT_ROOT = Path("/shared/rsaas/st34/plan_lab/spatial_vid_extracted")
-OUTPUT_ROOT = Path("/shared/rsaas/st34/plan_lab/spatial_vid_processed/depth_temp")
+CKPT_DIR = ROOT / "models" / "DVD" / "ckpt"
+INPUT_ROOT = ROOT / "spatial_vid_extracted"
+OUTPUT_ROOT = ROOT / "spatial_vid_processed" / "depth_temp"
 
 
 MERGED_DIT_PATH = CKPT_DIR / "model_merged_dit.safetensors"
